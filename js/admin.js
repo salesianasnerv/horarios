@@ -165,6 +165,7 @@ function vSust() {
       <button class="btn" id="s-extra" title="Alguien de otra etapa (no está en el listado) o un evento, como la semana de evaluación">${svg('mas')} Otra etapa o evento</button>
       <button class="btn" id="s-auto" ${pendientes ? '' : 'disabled'}>${svg('rayo')} Autoasignar</button>
       <button class="btn" data-imprimir data-titulo="Parte de sustituciones" data-sub="${esc(fechaLarga(fecha))}">${svg('imprimir')} Imprimir parte</button>
+      <button class="btn" id="s-enviar" title="Manda ya el parte de este día al canal de Teams" ${dia && fecha >= hoyISO() && nec.length ? '' : 'disabled'}>${svg('enviar')} Enviar ahora</button>
       <button class="btn" id="s-teams" title="Parte en el canal de Teams: se manda solo cada mañana, o cuando pulses «Enviar ahora»">${svg('enviar')} Teams</button>
     </div>
     <h2>${esc(fechaLarga(fecha))} <span id="s-teams-estado" style="font-size:.8rem;font-weight:500"></span></h2>
@@ -188,6 +189,11 @@ function vSust() {
   $('#s-nueva').onclick = () => editarAusencia(null, { desde: fecha, hasta: fecha });
   $('#s-extra').onclick = () => editarExtra(null, { desde: fecha });
   $('#s-teams').onclick = () => verTeams(fecha);
+  $('#s-enviar').onclick = async () => {
+    if (!teamsActivo) { if (await canalTeams()) enviarAhora(fecha); return; }
+    if (enviando.has(fecha)) return toast('Ya se está mandando este parte.');
+    enviarAhora(fecha);
+  };
   pintarEstadoTeams(fecha);
   const auto = $('#s-auto');
   if (auto) auto.onclick = async () => {
