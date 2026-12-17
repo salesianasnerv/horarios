@@ -131,6 +131,7 @@ create table if not exists hor_coberturas (
   primary key (curso_id, id)
 );
 alter table hor_coberturas add column if not exists extra jsonb;
+alter table hor_coberturas add column if not exists vigila jsonb;  -- sin sustituto: {docente_id, aula} del profesor/a de un aula cercana que la vigila
 create index if not exists hor_coberturas_fecha on hor_coberturas (curso_id, fecha);
 
 -- Avisos que publica jefatura en la pestaña «Hoy».

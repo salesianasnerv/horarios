@@ -197,8 +197,10 @@ export function tablaSustituciones(db, ix, fecha, { columnas = 0 } = {}) {
   const claveExtra = c => 'x:' + (c.extra.quien || TIPOS_EXTRA[c.extra.tipo] || '');
   const cols = [...ids, ...new Set(extras.map(claveExtra))];
   if (!cols.length) return '<p class="muted small" style="margin:0">Hoy no hay ausencias que cubrir.</p>' + bajas;
-  const celdaCob = (c, datos) => `<div class="sust-celda ${c?.sustituto_id ? 'ok' : 'pend'}">${datos}
-          ${c?.sustituto_id ? `<span class="chip verde">Sustituye: ${esc(corto(ix, c.sustituto_id))}</span>` : '<span class="chip naranja">Pendiente</span>'}
+  const celdaCob = (c, datos) => `<div class="sust-celda ${c?.sustituto_id || c?.vigila?.docente_id ? 'ok' : 'pend'}">${datos}
+          ${c?.sustituto_id ? `<span class="chip verde">Sustituye: ${esc(corto(ix, c.sustituto_id))}</span>`
+            : c?.vigila?.docente_id ? `<span class="chip morado">Vigila: ${esc(corto(ix, c.vigila.docente_id))}${c.vigila.aula ? ` (aula ${esc(c.vigila.aula)})` : ''}</span>`
+            : '<span class="chip naranja">Pendiente</span>'}
           ${c?.nota ? `<div class="nota-hora">${esc(c.nota)}</div>` : ''}
           ${(c?.adjuntos || []).map(x => `<a class="adjunto" href="${esc(x.url || '#')}"${x.ruta ? ` data-adj="${esc(x.ruta)}"` : ''} target="_blank" rel="noopener" download="${esc(x.nombre)}">📎 ${esc(x.nombre)}</a>`).join('')}</div>`;
   const celdaExtra = (k, t) => {

@@ -93,7 +93,9 @@ export function ocupacionesDe(db, docenteId, fecha, dia = null) {
 }
 
 // Quién está realmente a cargo de una ocupación en una fecha.
-// estado: normal | sustituto_largo | cubierta | sin_cubrir | ausente (no lectiva)
+// estado: normal | sustituto_largo | cubierta | vigilada | sin_cubrir | ausente (no lectiva)
+// «vigilada»: no hay sustituto y la clase la vigila el profesor/a de un aula cercana (cobertura.vigila = { docente_id, aula }).
+// No cuenta como sustitución en el contador: esa persona sigue dando su propia clase.
 export function estadoOcupacion(db, o, fecha, coberturasDia) {
   const tit = o.docente_id;
   const aus = ausenteEn(db, tit, fecha, o.tramo_id);
@@ -110,6 +112,7 @@ export function estadoOcupacion(db, o, fecha, coberturasDia) {
   const cob = (coberturasDia || db.coberturas.filter(c => c.fecha === fecha))
     .find(c => c.ocupacion_id === o.id && c.tramo_id === o.tramo_id);
   if (cob && cob.sustituto_id) return { estado: 'cubierta', docente_id: cob.sustituto_id, cobertura: cob, ausencia: aus, ausente_id: a_cargo };
+  if (cob && cob.vigila?.docente_id) return { estado: 'vigilada', docente_id: null, cobertura: cob, ausencia: aus, ausente_id: a_cargo };
   return { estado: 'sin_cubrir', docente_id: null, cobertura: cob || null, ausencia: aus, ausente_id: a_cargo };
 }
 
@@ -122,16 +125,18 @@ export function necesidades(db, fecha) {
   for (const o of db.ocupaciones) {
     if (o.dia !== dia || !LECTIVAS.has(o.tipo)) continue;
     const e = estadoOcupacion(db, o, fecha, cobs);
-    if (e.estado === 'cubierta' || e.estado === 'sin_cubrir') out.push({ oc: o, ...e });
+    if (e.estado === 'cubierta' || e.estado === 'vigilada' || e.estado === 'sin_cubrir') out.push({ oc: o, ...e });
   }
   // Otras necesidades: alguien de otra etapa (no está en el listado) o un evento (p. ej. semana de evaluación).
   for (const c of cobs) {
     if (!c.extra) continue;
     out.push({ oc: ocExtra(c), extra: c.extra, cobertura: c, ausencia: null, ausente_id: null,
-      estado: c.sustituto_id ? 'cubierta' : 'sin_cubrir', docente_id: c.sustituto_id || null });
+      estado: estadoCob(c), docente_id: c.sustituto_id || null });
   }
   return out;
 }
+// Estado de una cobertura suelta (otra etapa o evento): cubierta, vigilada o sin cubrir.
+export const estadoCob = c => c?.sustituto_id ? 'cubierta' : c?.vigila?.docente_id ? 'vigilada' : 'sin_cubrir';
 // Hora de una «otra necesidad» con forma de ocupación (para pintarla igual que una clase).
 export function ocExtra(c) {
   const x = c.extra || {};
@@ -177,6 +182,23 @@ export function candidatos(db, fecha, tramoId, { excluir = [] } = {}) {
   return out;
 }
 const idx = (arr, x) => { if (x === 'fuera') return 999; if (x === 'libre') return 900; const i = arr.indexOf(x); return i < 0 ? 500 : i; };
+
+// Quién puede vigilar una clase sin sustituto: el profesorado que ese tramo está dando clase en otra aula
+// (y no falta). Con su aula, para proponerla. Los que ya vigilan otra clase en ese tramo salen marcados con «ya».
+export function vigilantes(db, fecha, tramoId) {
+  const dia = diaSemana(fecha);
+  const grupo = Object.fromEntries(db.grupos.map(g => [g.id, g]));
+  const ya = new Set(db.coberturas.filter(c => c.fecha === fecha && c.tramo_id === tramoId && c.vigila?.docente_id).map(c => c.vigila.docente_id));
+  const out = [];
+  for (const d of db.docentes) {
+    if (d.activo === false || ausenteEn(db, d.id, fecha, tramoId)) continue;
+    const o = ocupacionesDe(db, d.id, fecha, dia).find(x => x.tramo_id === tramoId && LECTIVAS.has(x.tipo));
+    if (!o) continue;
+    const g = (o.grupos || []).map(id => grupo[id]).filter(Boolean);
+    out.push({ docente: d, aula: o.aula || g[0]?.aula || '', grupos: g.map(x => x.nombre).join(' / '), ya: ya.has(d.id) });
+  }
+  return out.sort((a, b) => String(a.aula).localeCompare(String(b.aula), 'es', { numeric: true }) || a.docente.nombre.localeCompare(b.docente.nombre));
+}
 
 // Asignación automática: rellena los huecos sin cubrir con el mejor candidato libre.
 export function autoasignar(db, fecha) {

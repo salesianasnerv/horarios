@@ -253,6 +253,7 @@ table.datos { border-collapse: collapse; width: 100%; font-size: .9rem; }
   padding: 9px 10px; border: 1px solid var(--borde); border-radius: 10px; margin-bottom: 6px; background: var(--bg); }
 .sust-fila.cubierta { border-color: var(--verde); background: var(--verde-bg); }
 .sust-fila.pendiente { border-color: var(--naranja); }
+.sust-fila.vigilada { border-color: var(--morado); background: var(--morado-bg); }
 .sust-fila select { width: 100%; }
 @media (max-width: 720px) { .sust-fila { grid-template-columns: 70px 1fr; } .sust-fila > :nth-child(3), .sust-fila > :nth-child(4) { grid-column: 1 / -1; } }
 

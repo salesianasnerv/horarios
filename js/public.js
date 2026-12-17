@@ -2,7 +2,7 @@
 import * as D from './data.js';
 import {
   DIAS, TIPOS, LECTIVAS, CATEGORIAS, indices, hoyISO, diaSemana, sumarDias, fechaLarga, tramoActual,
-  estadoOcupacion, ocupacionesDe, ausenteEn, ausenciasDelDia, sustitutoLargo, avisosDelDia, ocExtra, TIPOS_EXTRA
+  estadoOcupacion, ocupacionesDe, ausenteEn, ausenciasDelDia, sustitutoLargo, avisosDelDia, ocExtra, TIPOS_EXTRA, estadoCob
 } from './logic.js';
 import { $, $$, esc, svg, activarImpresion, horarioSemanal, bloqueOcupacion, nombreGrupos, corto, nombre, nombreMateria, opcionesDocentes, opcionesGrupos, modal, tablaSustituciones, lugarDe, quienFaltaCob } from './ui.js';
 
@@ -159,7 +159,7 @@ function contarPendientes(fecha) {
   const dia = diaSemana(fecha); let n = 0;
   const cobs = db.coberturas.filter(c => c.fecha === fecha);
   for (const o of db.ocupaciones) if (o.dia === dia && LECTIVAS.has(o.tipo) && estadoOcupacion(db, o, fecha, cobs).estado === 'sin_cubrir') n++;
-  return n + cobs.filter(c => c.extra && !c.sustituto_id).length;
+  return n + cobs.filter(c => c.extra && !c.sustituto_id && !c.vigila?.docente_id).length;
 }
 
 /* ---------- Ahora: clases, dónde está y profesorado fuera de aula ---------- */
@@ -207,12 +207,13 @@ function seccionAhora(fecha, dia) {
       if (!ocs.length) return `<div class="tarjeta-g"><h4>${esc(g.nombre)}</h4><span class="muted small">Sin clase</span></div>`;
       let alerta = false;
       const filas = ocs.map(o => {
-        const e = o.cob ? { estado: o.cob.sustituto_id ? 'cubierta' : 'sin_cubrir', docente_id: o.cob.sustituto_id }
+        const e = o.cob ? { estado: estadoCob(o.cob), docente_id: o.cob.sustituto_id, cobertura: o.cob }
           : estadoOcupacion(db, o, fecha, cobs);
         const falta = o.cob ? quienFaltaCob(ix, o.cob) : `falta ${corto(ix, e.ausente_id)}`;
         let extra = '', quien = corto(ix, o.docente_id);
         if (e.estado === 'sustituto_largo') { quien = corto(ix, e.docente_id); extra = `<span class="d">sustituye a ${esc(corto(ix, o.docente_id))}</span>`; }
         else if (e.estado === 'cubierta') { extra = `<span class="sus ok">Sustituye: ${esc(corto(ix, e.docente_id))}</span><span class="d">${esc(falta)}</span>`; quien = ''; }
+        else if (e.estado === 'vigilada') { const v = e.cobertura.vigila; extra = `<span class="sus ok">Vigila: ${esc(corto(ix, v.docente_id))}${v.aula ? ` (aula ${esc(v.aula)})` : ''}</span><span class="d">${esc(falta)}</span>`; quien = ''; }
         else if (e.estado === 'sin_cubrir') { alerta = true; extra = `<span class="sus">Sin cubrir · ${esc(falta)}</span>`; quien = ''; }
         const aula = aulaDe(o);
         return `<div class="oc t-clase mat" style="--h:${hue(o.materia)}"><span class="m" title="${esc(nombreMateria(ix, o.materia, o.grupos))}">${esc(o.materia)}</span>
@@ -315,7 +316,12 @@ function dondeEsta(id, tramoId = estado.tramo, fecha = estado.fecha) {
     return `<div class="aviso info">Sustituyendo${lugar ? ` en <b>${esc(lugar)}</b>` : ''}${aula ? ` (aula ${esc(aula)})` : ''}${mat}${quien}.</div>`;
   }
   const aqui = ocupacionesDe(db, id, fecha, dia).filter(o => o.tramo_id === tramo.id);
-  if (aqui.length) return aqui.map(o => bloqueOcupacion(ix, o, { vista: 'docente', extra: aulaDe(o) ? `<div class="g">Aula ${esc(aulaDe(o))}</div>` : '' })).join('') +
+  // Además de su clase, vigila otra cercana que no tiene sustituto
+  const vig = db.coberturas.filter(c => c.fecha === fecha && c.tramo_id === tramo.id && c.vigila?.docente_id === id).map(c => {
+    const o = c.extra ? ocExtra(c) : ix.oc[c.ocupacion_id];
+    return `<div class="aviso info" style="margin-top:8px">Vigila también${lugarDe(ix, o) ? ` <b>${esc(lugarDe(ix, o))}</b>` : ' otra clase'} (falta ${esc(quienFaltaCob(ix, c))})${c.vigila.aula ? ` desde el aula ${esc(c.vigila.aula)}` : ''}.</div>`;
+  }).join('');
+  if (aqui.length) return vig + aqui.map(o => bloqueOcupacion(ix, o, { vista: 'docente', extra: aulaDe(o) ? `<div class="g">Aula ${esc(aulaDe(o))}</div>` : '' })).join('') +
     `<p class="small" style="margin:8px 0 0"><a href="#/profesorado/${id}">Ver su horario completo</a></p>`;
   if (!tramo.lectivo) {
     const r = db.turnos_recreo.filter(t => t.dia === dia && t.docente_id === id);

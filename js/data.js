@@ -281,6 +281,18 @@ export async function borrarParteTeams(fecha, cursoId) {
   await sb.from(T('teams_partes')).delete().eq('curso_id', cursoId).eq('fecha', fecha);
   if (antes.imagen_ruta) await sb.storage.from(BUCKET).remove([antes.imagen_ruta]);
 }
+// Manda ya el parte de un día por el bot de Teams (supabase/teams-enviar-ahora.sql). El resultado llega unos
+// segundos después: se ve con estadoParteTeams.
+export async function enviarParteAhora(fecha, cursoId) {
+  if (modo === 'demo') {
+    const p = demoPartes.get(fecha);
+    if (!p) throw new Error('Ese día no hay parte de sustituciones');
+    demoPartes.set(fecha, { ...p, enviado: new Date().toISOString(), resultado: { codigo: 200, error: null } });
+    return;
+  }
+  const { error } = await sb.rpc('hor_teams_enviar_ahora', { curso: cursoId, dia: fecha });
+  if (error) throw new Error(/function|schema cache/i.test(error.message) ? 'Falta ejecutar supabase/teams-enviar-ahora.sql en Supabase.' : error.message);
+}
 // Estado del parte de un día: null (no hay) o { imagen_url, actualizado, enviado, resultado: { codigo, error } }.
 export async function estadoParteTeams(fecha, cursoId) {
   const p = await leerParte(fecha, cursoId);

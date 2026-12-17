@@ -2,7 +2,7 @@
 import * as D from './data.js';
 import {
   DIAS, TIPOS, LECTIVAS, CATEGORIAS, PRIORIDAD_DEFECTO, indices, hoyISO, diaSemana, sumarDias, fechaLarga, fechaCorta,
-  necesidades, candidatos, autoasignar, cortoAuto, ausenciasDelDia, sustitutoLargo, estadisticas, uid, ausenciaActiva, TIPOS_EXTRA, ocExtra, diasLectivos
+  necesidades, candidatos, autoasignar, cortoAuto, ausenciasDelDia, sustitutoLargo, estadisticas, uid, ausenciaActiva, TIPOS_EXTRA, ocExtra, diasLectivos, vigilantes
 } from './logic.js';
 import { importarAsc } from './asc.js';
 import { nombreMateria } from './ui.js';
@@ -141,10 +141,14 @@ function vSust() {
       const opts = orden.filter(k => grupos[k]).map(k => `<optgroup label="${esc(CATEGORIAS[k] || k)}">${grupos[k].map(c =>
         `<option value="${c.docente.id}" ${c.docente.id === sel ? 'selected' : ''} ${c.ya && c.docente.id !== sel ? 'disabled' : ''}>${esc(c.docente.nombre)} · ${c.cuenta} sust.${c.detalle ? ' · ' + esc(c.detalle) : ''}${c.ya && c.docente.id !== sel ? ' (ya asignado)' : ''}</option>`).join('')}</optgroup>`).join('');
       const extra = sel && !cands.some(c => c.docente.id === sel) ? `<option value="${sel}" selected>${esc(nombre(ix, sel))}</option>` : '';
-      return `<div class="sust-fila ${n.estado === 'cubierta' ? 'cubierta' : 'pendiente'}">
+      // Sin sustituto: la vigila el profesor/a de un aula cercana
+      const vig = n.estado === 'vigilada' ? n.cobertura.vigila : null;
+      const optVig = (vig ? `<option value="__vigilaya" selected>👀 Vigila ${esc(nombre(ix, vig.docente_id))}${vig.aula ? ' · aula ' + esc(vig.aula) : ''}</option>` : '') +
+        `<optgroup label="Si no hay sustituto"><option value="__vigila">👀 ${vig ? 'Cambiar quién vigila…' : 'Vigila el profesor/a de un aula cercana…'}</option></optgroup>`;
+      return `<div class="sust-fila ${n.estado === 'cubierta' ? 'cubierta' : n.estado === 'vigilada' ? 'cubierta vigilada' : 'pendiente'}">
         <div><b>${esc(lugarDe(ix, n.oc) || 'Sin indicar')}</b>${n.oc.subgrupo ? `<div class="muted small">${esc(n.oc.subgrupo)}</div>` : ''}</div>
         <div>${esc(n.oc.materia)} <span class="muted small">${n.oc.materia ? '· ' : ''}${n.extra ? '' : 'falta '}${esc(quienFalta(ix, n))}</span></div>
-        <select data-cubrir="${n.oc.id}" data-tramo="${tid}" aria-label="Sustituto"><option value="">— Sin cubrir —</option>${extra}${opts}</select>
+        <select data-cubrir="${n.oc.id}" data-tramo="${tid}" aria-label="Sustituto"><option value="">— Sin cubrir —</option>${optVig}${extra}${opts}</select>
         <button class="btn mini" data-nota="${n.oc.id}" data-tramo="${tid}" title="Aviso para esta hora (sale en «Hoy»)">${n.cobertura?.nota || n.cobertura?.adjuntos?.length ? 'Aviso ✓' : 'Aviso'}</button>
       </div>`;
     }).join('');
@@ -161,7 +165,7 @@ function vSust() {
       <button class="btn" id="s-extra" title="Alguien de otra etapa (no está en el listado) o un evento, como la semana de evaluación">${svg('mas')} Otra etapa o evento</button>
       <button class="btn" id="s-auto" ${pendientes ? '' : 'disabled'}>${svg('rayo')} Autoasignar</button>
       <button class="btn" data-imprimir data-titulo="Parte de sustituciones" data-sub="${esc(fechaLarga(fecha))}">${svg('imprimir')} Imprimir parte</button>
-      <button class="btn" id="s-teams" title="Parte en el canal de Teams (se manda solo a las 7:30)">${svg('enviar')} Teams</button>
+      <button class="btn" id="s-teams" title="Parte en el canal de Teams: se manda solo a las 7:30, o cuando pulses «Enviar ahora»">${svg('enviar')} Teams</button>
     </div>
     <h2>${esc(fechaLarga(fecha))} <span id="s-teams-estado" style="font-size:.8rem;font-weight:500"></span></h2>
     ${!dia ? '<p class="vacio">Fin de semana.</p>' : `
@@ -196,12 +200,19 @@ function vSust() {
   $$('[data-edextra]', v).forEach(b => b.onclick = () => editarExtra(b.dataset.edextra));
   $$('[data-cubrir]', v).forEach(s => s.onchange = async () => {
     const n = nec.find(x => x.oc.id === s.dataset.cubrir && x.oc.tramo_id === s.dataset.tramo);
-    const sus = s.value;
-    if (!sus && n.cobertura && !n.extra && !n.cobertura.nota && !(n.cobertura.adjuntos || []).length) {
+    let sus = s.value, vigila = null;
+    if (sus === '__vigilaya') return;
+    if (sus === '__vigila') {
+      vigila = await elegirVigilante(n, fecha);
+      if (!vigila) return vSust();
+      sus = '';
+    }
+    if (!sus && !vigila && n.cobertura && !n.extra && !n.cobertura.nota && !(n.cobertura.adjuntos || []).length) {
       await seguro(() => borrarFilas('coberturas', n.cobertura.id));
     } else {
       const c = { ...(n.cobertura || { id: uid('c'), fecha, tramo_id: n.oc.tramo_id, ocupacion_id: n.oc.id, nota: '' }),
-        ausente_id: n.ausente_id, ausencia_id: n.ausencia?.id || null, sustituto_id: sus || null };
+        ausente_id: n.ausente_id, ausencia_id: n.ausencia?.id || null, sustituto_id: sus || null, vigila };
+      if (!vigila && !n.cobertura?.vigila) delete c.vigila;   // así funciona aunque aún no exista la columna «vigila»
       await seguro(() => guardarFilas('coberturas', c));
     }
     vSust();
@@ -212,12 +223,40 @@ function vSust() {
   });
 }
 
-/* ---------- Parte de sustituciones en Teams, a las 7:30 ---------- */
+// «Vigila el profesor/a de un aula cercana»: elige quién (de quienes dan clase en ese tramo) y en qué aula está.
+async function elegirVigilante(n, fecha) {
+  const lista = vigilantes(db, fecha, n.oc.tramo_id);
+  const actual = n.cobertura?.vigila || {};
+  const t = ix.tramo[n.oc.tramo_id];
+  const r = await modal({
+    titulo: 'Vigila un aula cercana',
+    contenido: `<p class="sub" style="margin:0 0 12px">${esc(lugarDe(ix, n.oc) || 'Clase')} · ${esc(t.etiqueta)} ${esc(t.inicio)}–${esc(t.fin)}. No hay sustituto: la clase la vigila el profesor/a de un aula cercana mientras da su propia clase. No cuenta como sustitución en el contador.</p>
+      <div class="form-grid">
+        <label class="campo ancho">Quién vigila <span class="muted" style="font-weight:400">(profesorado con clase a esa hora, por aula)</span>
+          <select name="quien" required><option value="">Elige…</option>${lista.map(v =>
+            `<option value="${v.docente.id}" data-aula="${esc(v.aula)}" ${v.docente.id === actual.docente_id ? 'selected' : ''}>${esc(v.docente.nombre)}${v.aula ? ' · aula ' + esc(v.aula) : ''}${v.grupos ? ' · ' + esc(v.grupos) : ''}${v.ya && v.docente.id !== actual.docente_id ? ' (ya vigila otra)' : ''}</option>`).join('')}
+            ${actual.docente_id && !lista.some(v => v.docente.id === actual.docente_id) ? `<option value="${actual.docente_id}" selected>${esc(nombre(ix, actual.docente_id))}</option>` : ''}</select></label>
+        <label class="campo ancho">Aula desde la que vigila<input type="text" name="aula" value="${esc(actual.aula || '')}" placeholder="Ej.: 2.4 o Laboratorio"></label>
+      </div>`,
+    botones: [{ id: 'ok', texto: 'Guardar', pri: true }],
+    alAbrir: d => {
+      const sel = d.querySelector('[name=quien]'), aula = d.querySelector('[name=aula]');
+      sel.onchange = () => { const a = sel.selectedOptions[0]?.dataset.aula; if (a) aula.value = a; };
+    },
+    validar: (b, d) => d.querySelector('[name=quien]').value ? null : 'Elige quién vigila.'
+  });
+  if (!r) return null;
+  return { docente_id: r.form.querySelector('[name=quien]').value, aula: r.form.querySelector('[name=aula]').value.trim() };
+}
+
+/* ---------- Parte de sustituciones en Teams, a las 7:30 (o «Enviar ahora») ---------- */
 // Cada vez que se guarda una ausencia o una sustitución, se prepara (en segundo plano) la imagen del parte de los días
-// afectados. La base de datos la manda al canal ese mismo día a las 7:30; aquí no se envía nada.
+// afectados. La base de datos la manda al canal ese mismo día a las 7:30. Además, jefatura puede mandarla en cualquier
+// momento con «Enviar ahora» (ventana «Teams»): la manda el mismo bot, a través de la base de datos.
 const DIAS_TEAMS = 21;               // como mucho, se preparan las tres semanas siguientes
 let teamsActivo = false;
 const porPreparar = new Set();
+const enviando = new Set();          // días que se acaban de mandar con «Enviar ahora» y aún no tienen respuesta
 let esperaPartes = null, preparando = null;
 
 // Días que tocan unas filas de ausencias o sustituciones (solo de hoy en adelante y días lectivos).
@@ -248,7 +287,8 @@ async function prepararPartes() {
 }
 
 // Hay parte si ese día queda alguna clase que cubrir (con o sin sustituto asignado).
-async function prepararParte(fecha) {
+// Con «actualizacion» (hora, p. ej. «11:40»), el título dice que es una versión nueva de un parte ya mandado.
+async function prepararParte(fecha, { actualizacion = '' } = {}) {
   const nec = diaSemana(fecha) ? necesidades(db, fecha) : [];
   if (!nec.length) return D.borrarParteTeams(fecha, cid());
   const imagen = await imagenParte(tablaSustituciones(db, ix, fecha, { columnas: 3 }),
@@ -258,7 +298,7 @@ async function prepararParte(fecha) {
   const resumen = `${nAus} ${nAus === 1 ? 'ausencia' : 'ausencias'} · ${nec.length - pend} ${nec.length - pend === 1 ? 'hora cubierta' : 'horas cubiertas'}` +
     (pend ? ` · ${pend} ${pend === 1 ? 'pendiente' : 'pendientes'}` : '');
   const web = new URL(`./#/sustituciones/${fecha}`, location.href).href;
-  await D.guardarParteTeams(fecha, imagen, url => tarjetaTeams({ titulo: `Sustituciones · ${fechaLarga(fecha)}`, resumen, imagen: url, web }), cid());
+  await D.guardarParteTeams(fecha, imagen, url => tarjetaTeams({ titulo: `Sustituciones · ${fechaLarga(fecha)}${actualizacion ? ` (actualizado a las ${actualizacion})` : ''}`, resumen, imagen: url, web }), cid());
 }
 
 // Al entrar: si hoy o el próximo día lectivo tienen sustituciones y aún no tienen parte, se prepara.
@@ -299,6 +339,7 @@ function tarjetaTeams({ titulo, resumen, imagen, web }) {
 // Etiqueta junto a la fecha en «Sustituciones del día»: qué va a pasar con el parte de ese día en Teams.
 async function estadoTeams(fecha) {
   if (!teamsActivo) return { chip: '', texto: 'Todavía no hay ningún canal de Teams. Pulsa «Canal» para indicarlo.' };
+  if (enviando.has(fecha)) return { chip: 'gris', etiqueta: 'Teams: enviando…', texto: 'Mandando el parte al canal…' };
   if (porPreparar.has(fecha) || preparando) return { chip: 'gris', etiqueta: 'Teams: preparando…', texto: 'Preparando la imagen del parte…' };
   const p = await D.estadoParteTeams(fecha, cid()).catch(() => null);
   const dia = fechaLarga(fecha).replace(/^./, c => c.toLowerCase());
@@ -307,12 +348,22 @@ async function estadoTeams(fecha) {
   const hora = d => new Date(d).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
   if (p.enviado) {
     const r = p.resultado;
-    if (r && !(r.codigo >= 200 && r.codigo < 300)) return { p, chip: 'rojo', etiqueta: 'Teams: error', texto: `Se intentó mandar a las ${hora(p.enviado)}, pero falló: ${r.error || 'Teams ha respondido ' + r.codigo}.` };
+    const diaEnvio = hoyISO(new Date(p.enviado));
+    const cuando = diaEnvio === hoyISO() ? `hoy a las ${hora(p.enviado)}` : `el ${fechaCorta(diaEnvio)} a las ${hora(p.enviado)}`;
+    if (r && !(r.codigo >= 200 && r.codigo < 300)) return { p, chip: 'rojo', etiqueta: 'Teams: error', texto: `Se intentó mandar ${cuando}, pero falló: ${r.error || 'Teams ha respondido ' + r.codigo}. Puedes volver a probar con «Enviar ahora».` };
     const cambio = new Date(p.actualizado) > new Date(p.enviado);
-    return { p, chip: 'verde', etiqueta: 'Teams: enviado', texto: `Mandado al canal a las ${hora(p.enviado)}.` + (cambio ? ' Los cambios posteriores no se han vuelto a mandar (se ven en la web).' : '') };
+    if (cambio && fecha >= hoyISO()) {
+      // Mandado por adelantado: a las 7:30 de ese día sale solo la versión nueva
+      const limite = new Date(`${fecha}T07:25`);
+      const antes730 = new Date(p.enviado) < limite && new Date() < limite;
+      return { p, cambio, chip: 'naranja', etiqueta: 'Teams: cambios sin enviar', texto: `Mandado al canal ${cuando}, pero luego ha cambiado.` +
+        (antes730 ? ` La versión nueva se mandará el ${dia} a las 7:30, o ahora con «Enviar ahora».` : ' Pulsa «Enviar ahora» para mandar la versión nueva.') };
+    }
+    return { p, chip: 'verde', etiqueta: 'Teams: enviado', texto: `Mandado al canal ${cuando}.` + (cambio ? ' Los cambios posteriores no se mandaron (se ven en la web).' : '') };
   }
-  if (fecha < hoyISO() || (fecha === hoyISO() && new Date().toTimeString().slice(0, 5) > '07:45'))
-    return { p, chip: 'naranja', etiqueta: 'Teams: no enviado', texto: 'Este parte se preparó después de las 7:30 y no se ha mandado.' };
+  if (fecha < hoyISO()) return { p, chip: 'naranja', etiqueta: 'Teams: no enviado', texto: 'Este parte no se mandó a Teams.' };
+  if (fecha === hoyISO() && new Date().toTimeString().slice(0, 5) > '07:45')
+    return { p, chip: 'naranja', etiqueta: 'Teams: no enviado', texto: 'Este parte se preparó después de las 7:30 y aún no se ha mandado. Pulsa «Enviar ahora» para mandarlo.' };
   return { p, chip: 'azul', etiqueta: 'Teams: 7:30', texto: `Se mandará al canal el ${dia} a las 7:30. Si cambias algo antes, se manda la versión nueva.` };
 }
 async function pintarEstadoTeams(fecha) {
@@ -332,13 +383,46 @@ async function verTeams(fecha) {
     titulo: 'Parte en Teams',
     contenido: `<p style="margin:0 0 10px">${esc(e.texto)}</p>
       ${e.p?.imagen_url ? `<div style="max-height:50vh;overflow:auto;border:1px solid var(--borde);border-radius:10px;background:#fff"><img src="${esc(e.p.imagen_url)}" alt="Parte de sustituciones" style="display:block;width:100%;height:auto"></div>` : ''}
-      <p class="small muted" style="margin:10px 0 0">El parte se prepara solo al guardar ausencias y sustituciones, y se manda cada día lectivo a las 7:30 si ese día hay sustituciones.</p>
+      <p class="small muted" style="margin:10px 0 0">El parte se prepara solo al guardar ausencias y sustituciones, y se manda cada día lectivo a las 7:30 si ese día hay sustituciones. Si hay cambios durante la mañana (o quieres mandar antes el de otro día), pulsa «Enviar ahora».</p>
       ${D.esDemo() ? '<p class="aviso" style="margin:10px 0 0">Modo demostración: no se manda nada a Teams.</p>' : ''}`,
-    botones: [{ id: 'canal', texto: 'Cambiar canal' }, ...(fecha >= hoyISO() && diaSemana(fecha) ? [{ id: 'rehacer', texto: 'Rehacer imagen' }] : [])],
+    botones: [{ id: 'canal', texto: 'Cambiar canal' },
+      ...(fecha >= hoyISO() && diaSemana(fecha) ? [{ id: 'rehacer', texto: 'Rehacer imagen' }] : []),
+      ...(fecha >= hoyISO() && diaSemana(fecha) && necesidades(db, fecha).length && !enviando.has(fecha) ? [{ id: 'enviar', texto: 'Enviar ahora', pri: true }] : [])],
     cancelar: 'Cerrar'
   });
   if (r?.boton === 'canal') { if (await canalTeams()) verTeams(fecha); }
   if (r?.boton === 'rehacer') { porPreparar.add(fecha); pintarEstadoTeams(fecha); await prepararPartes(); toast('Parte preparado'); }
+  if (r?.boton === 'enviar') enviarAhora(fecha);
+}
+
+// «Enviar ahora»: rehace el parte con lo último y lo manda por el bot (el mismo de las 7:30).
+async function enviarAhora(fecha) {
+  const dia = fechaLarga(fecha).replace(/^./, c => c.toLowerCase());
+  const antes = await D.estadoParteTeams(fecha, cid()).catch(() => null);
+  const yaMandado = !!antes?.enviado && antes.resultado?.codigo >= 200 && antes.resultado?.codigo < 300;
+  if (!await confirmar(yaMandado
+    ? `El parte del ${dia} ya se mandó. ¿Mandar ahora la versión nueva al canal de Teams? Saldrá como «actualizado».`
+    : `¿Mandar ahora al canal de Teams el parte del ${dia}?`, 'Enviar ahora')) return;
+  enviando.add(fecha); pintarEstadoTeams(fecha);
+  try {
+    if (preparando) await preparando;
+    porPreparar.delete(fecha);
+    const hora = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    await prepararParte(fecha, { actualizacion: yaMandado ? hora : '' });
+    await D.enviarParteAhora(fecha, cid());
+    // La respuesta de Teams llega en unos segundos
+    let p = null;
+    for (let i = 0; i < 15; i++) {
+      p = await D.estadoParteTeams(fecha, cid()).catch(() => null);
+      if (p?.enviado) break;
+      await new Promise(res => setTimeout(res, 2000));
+    }
+    const r = p?.resultado;
+    if (!p?.enviado) toast('Se ha pedido el envío, pero Teams aún no ha respondido. Mira la etiqueta en un rato.', true);
+    else if (r && !(r.codigo >= 200 && r.codigo < 300)) toast('No se ha podido mandar: ' + (r.error || 'Teams ha respondido ' + r.codigo), true);
+    else toast('Parte mandado al canal de Teams');
+  } catch (e) { console.error(e); toast('No se ha podido mandar: ' + (e.message || e), true); }
+  finally { enviando.delete(fecha); pintarEstadoTeams(fecha); }
 }
 
 // Pide (o cambia) la dirección del flujo de Teams. Devuelve true si queda guardada.
@@ -363,19 +447,29 @@ async function editarAusencia(a, defecto = {}) {
   const nueva = !a;
   a = a ? { ...a } : { id: uid('a'), docente_id: '', desde: defecto.desde || hoyISO(), hasta: defecto.hasta ?? hoyISO(), tramos: [], larga: false, sustituto_id: null, sustituto_desde: null, nota: '' };
   const motivo = db.motivos[a.id] || '';
+  // Duración: un día, varios días o larga duración (baja con sustituto/a). Horas: jornada completa o solo algunas.
+  const dur = a.larga ? 'larga' : a.hasta && a.hasta === a.desde ? 'dia' : 'varios';
+  const todo = !a.tramos?.length;
+  const radio = (name, value, marcado, texto) =>
+    `<label class="campo fila" style="font-weight:500;color:var(--texto)"><input type="radio" name="${name}" value="${value}" ${marcado ? 'checked' : ''}> ${texto}</label>`;
   const r = await modal({
     titulo: nueva ? 'Nueva ausencia' : 'Editar ausencia',
     botones: nueva ? [{ id: 'ok', texto: 'Guardar', pri: true }] : [{ id: 'del', texto: 'Borrar', peligro: true }, { id: 'ok', texto: 'Guardar', pri: true }],
     contenido: `<div class="form-grid">
       <label class="campo ancho">Profesor/a que falta<select name="docente" required>${opcionesDocentes(ix, a.docente_id)}</select></label>
-      <label class="campo">Desde<input type="date" name="desde" value="${a.desde}" required></label>
-      <label class="campo">Hasta <span class="muted" style="font-weight:400">(vacío = sin fecha de fin)</span><input type="date" name="hasta" value="${a.hasta || ''}"></label>
-      <div class="campo ancho">Tramos
-        <label class="campo fila" style="font-weight:500;color:var(--texto)"><input type="checkbox" name="todo" ${!a.tramos?.length ? 'checked' : ''}> Todo el día</label>
-        <div class="checks" id="f-tramos" ${!a.tramos?.length ? 'hidden' : ''}>${ix.lectivos.map(t => `<label><input type="checkbox" name="tramo" value="${t.id}" ${a.tramos?.includes(t.id) ? 'checked' : ''}>${esc(t.etiqueta)} ${esc(t.inicio)}</label>`).join('')}</div>
+      <div class="campo ancho">¿Cuánto dura?
+        ${radio('dur', 'dia', dur === 'dia', 'Solo un día')}
+        ${radio('dur', 'varios', dur === 'varios', 'Varios días')}
+        ${radio('dur', 'larga', dur === 'larga', 'Larga duración (baja, con sustituto/a que viene al centro)')}
       </div>
-      <label class="campo ancho fila" style="color:var(--texto)"><input type="checkbox" name="larga" ${a.larga ? 'checked' : ''}> Baja de larga duración (con sustituto/a que viene al centro)</label>
-      <div class="ancho form-grid" id="f-larga" ${a.larga ? '' : 'hidden'} style="padding:12px;border:1px dashed var(--borde);border-radius:12px">
+      <label class="campo"><span id="f-desde-txt">${dur === 'dia' ? 'Día' : 'Desde'}</span><input type="date" name="desde" value="${a.desde}" required></label>
+      <label class="campo" id="f-hasta" ${dur === 'dia' ? 'hidden' : ''}>Hasta <span class="muted" style="font-weight:400">(vacío = sin fecha de fin)</span><input type="date" name="hasta" value="${a.hasta || ''}"></label>
+      <div class="campo ancho">¿Qué horas?
+        ${radio('horas', 'todo', todo, 'Jornada completa')}
+        ${radio('horas', 'algunas', !todo, 'Solo algunas horas <span class="muted" style="font-weight:400">(p. ej., sale al médico una hora y el resto del día está)</span>')}
+        <div class="checks" id="f-tramos" ${todo ? 'hidden' : ''}>${ix.lectivos.map(t => `<label><input type="checkbox" name="tramo" value="${t.id}" ${a.tramos?.includes(t.id) ? 'checked' : ''}>${esc(t.etiqueta)} ${esc(t.inicio)}</label>`).join('')}</div>
+      </div>
+      <div class="ancho form-grid" id="f-larga" ${dur === 'larga' ? '' : 'hidden'} style="padding:12px;border:1px dashed var(--borde);border-radius:12px">
         <label class="campo">Sustituto/a<select name="sust">${opcionesDocentes(ix, a.sustituto_id || '', { vacio: 'Aún no ha llegado' })}<option value="__nuevo">+ Dar de alta a una persona nueva…</option></select></label>
         <label class="campo">Se incorpora el<input type="date" name="sdesde" value="${a.sustituto_desde || ''}"></label>
         <label class="campo ancho" id="f-nuevo" hidden>Nombre de la persona sustituta<input type="text" name="nuevo" placeholder="Nombre y apellido"></label>
@@ -386,19 +480,29 @@ async function editarAusencia(a, defecto = {}) {
     </div>`,
     alAbrir: d => {
       const q = n => d.querySelector(`[name=${n}]`);
-      q('todo').onchange = () => { d.querySelector('#f-tramos').hidden = q('todo').checked; };
-      q('larga').onchange = () => { d.querySelector('#f-larga').hidden = !q('larga').checked; if (q('larga').checked && !q('hasta').value) q('hasta').value = ''; };
+      const marcado = n => d.querySelector(`[name=${n}]:checked`)?.value;
+      d.querySelectorAll('[name=horas]').forEach(x => x.onchange = () => { d.querySelector('#f-tramos').hidden = marcado('horas') === 'todo'; });
+      d.querySelectorAll('[name=dur]').forEach(x => x.onchange = () => {
+        const v = marcado('dur');
+        d.querySelector('#f-larga').hidden = v !== 'larga';
+        d.querySelector('#f-hasta').hidden = v === 'dia';
+        d.querySelector('#f-desde-txt').textContent = v === 'dia' ? 'Día' : 'Desde';
+        if (v === 'larga' && q('hasta').value === q('desde').value) q('hasta').value = '';
+        if (v === 'varios' && (!q('hasta').value || q('hasta').value === q('desde').value)) q('hasta').value = '';
+      });
       q('sust').onchange = () => { d.querySelector('#f-nuevo').hidden = q('sust').value !== '__nuevo'; if (q('sust').value && !q('sdesde').value) q('sdesde').value = q('desde').value; };
     },
     validar: (b, d) => {
       if (b === 'del') return null;
       const q = n => d.querySelector(`[name=${n}]`);
       if (!q('docente').value) return 'Elige quién falta.';
-      if (!q('desde').value) return 'Indica la fecha de inicio.';
-      if (q('hasta').value && q('hasta').value < q('desde').value) return 'La fecha de fin es anterior a la de inicio.';
-      if (!q('todo').checked && !d.querySelectorAll('[name=tramo]:checked').length) return 'Marca algún tramo o «Todo el día».';
-      if (q('sust').value === '__nuevo' && !q('nuevo').value.trim()) return 'Escribe el nombre de la persona sustituta.';
-      if (q('sust').value === q('docente').value) return 'El sustituto no puede ser la misma persona.';
+      const dur = d.querySelector('[name=dur]:checked').value;
+      if (!q('desde').value) return dur === 'dia' ? 'Indica el día.' : 'Indica la fecha de inicio.';
+      if (dur !== 'dia' && q('hasta').value && q('hasta').value < q('desde').value) return 'La fecha de fin es anterior a la de inicio.';
+      if (dur === 'varios' && q('hasta').value === q('desde').value) return 'Para un solo día, elige «Solo un día».';
+      if (d.querySelector('[name=horas]:checked').value === 'algunas' && !d.querySelectorAll('[name=tramo]:checked').length) return 'Marca las horas en las que falta, o elige «Jornada completa».';
+      if (dur === 'larga' && q('sust').value === '__nuevo' && !q('nuevo').value.trim()) return 'Escribe el nombre de la persona sustituta.';
+      if (dur === 'larga' && q('sust').value === q('docente').value) return 'El sustituto no puede ser la misma persona.';
       return null;
     }
   });
@@ -411,9 +515,10 @@ async function editarAusencia(a, defecto = {}) {
   }
   const f = r.form; const q = n => f.querySelector(`[name=${n}]`);
   a.docente_id = q('docente').value;
-  a.desde = q('desde').value; a.hasta = q('hasta').value || null;
-  a.tramos = q('todo').checked ? [] : $$('[name=tramo]:checked', f).map(x => x.value);
-  a.larga = q('larga').checked;
+  const durF = f.querySelector('[name=dur]:checked').value;
+  a.desde = q('desde').value; a.hasta = durF === 'dia' ? a.desde : (q('hasta').value || null);
+  a.tramos = f.querySelector('[name=horas]:checked').value === 'todo' ? [] : $$('[name=tramo]:checked', f).map(x => x.value);
+  a.larga = durF === 'larga';
   a.nota = q('nota').value.trim();
   await seguro(async () => {
     if (a.larga) {
@@ -731,7 +836,7 @@ function vContador() {
     for (const c of [...db.coberturas].sort((a, b) => a.fecha.localeCompare(b.fecha))) {
       if ((desde && c.fecha < desde) || (hasta && c.fecha > hasta)) continue;
       const o = c.extra ? ocExtra(c) : ix.oc[c.ocupacion_id];
-      filasCsv.push([c.fecha, ix.tramo[c.tramo_id]?.etiqueta || '', lugarDe(ix, o), o?.materia || '', quienFaltaCob(ix, c, true), c.sustituto_id ? nombre(ix, c.sustituto_id) : 'Sin cubrir', c.nota || '']);
+      filasCsv.push([c.fecha, ix.tramo[c.tramo_id]?.etiqueta || '', lugarDe(ix, o), o?.materia || '', quienFaltaCob(ix, c, true), c.sustituto_id ? nombre(ix, c.sustituto_id) : c.vigila?.docente_id ? `Vigila ${nombre(ix, c.vigila.docente_id)}${c.vigila.aula ? ' (aula ' + c.vigila.aula + ')' : ''}` : 'Sin cubrir', c.nota || '']);
     }
     descargar(`sustituciones_${desde}_${hasta}.csv`, '﻿' + filasCsv.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
   };
