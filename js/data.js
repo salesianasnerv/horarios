@@ -225,9 +225,9 @@ export async function borrarAdjunto(adj) {
   await sb.storage.from(BUCKET).remove([adj.ruta]);
 }
 
-/* ---------- Teams: el parte de sustituciones en un canal, a las 7:30 ---------- */
+/* ---------- Teams: el parte de sustituciones en un canal, cada mañana (7:30 o la hora elegida) ---------- */
 // La web deja preparado el parte de cada día (imagen + mensaje) en hor_teams_partes y la base de datos lo manda
-// ese día a las 7:30 (supabase/teams.sql). La dirección del flujo de Teams es secreta y solo la conoce la base de datos.
+// ese día a la hora elegida (supabase/teams.sql y teams-enviar-ahora.sql). La dirección del flujo de Teams es secreta y solo la conoce la base de datos.
 // En modo demostración los partes se quedan en memoria y no se manda nada.
 const DEMO_TEAMS = 'horarios-demo-teams';
 const demoPartes = new Map();
@@ -280,6 +280,18 @@ export async function borrarParteTeams(fecha, cursoId) {
   if (modo === 'demo') { if (antes.imagen_url) URL.revokeObjectURL(antes.imagen_url); demoPartes.delete(fecha); return; }
   await sb.from(T('teams_partes')).delete().eq('curso_id', cursoId).eq('fecha', fecha);
   if (antes.imagen_ruta) await sb.storage.from(BUCKET).remove([antes.imagen_ruta]);
+}
+// Hora del envío automático (HH:MM, 07:30 por defecto). Si aún no está el SQL nuevo, 07:30.
+export async function horaTeams() {
+  if (modo === 'demo') { try { return localStorage.getItem(DEMO_TEAMS + '-hora') || '07:30'; } catch { return '07:30'; } }
+  const { data, error } = await sb.rpc('hor_teams_hora');
+  if (error) return '07:30';
+  return data || '07:30';
+}
+export async function guardarHoraTeams(hora) {
+  if (modo === 'demo') { try { localStorage.setItem(DEMO_TEAMS + '-hora', hora); } catch {} return; }
+  const { error } = await sb.rpc('hor_guardar_hora_teams', { hora });
+  if (error) throw new Error(/function|schema cache/i.test(error.message) ? 'Falta ejecutar supabase/teams-enviar-ahora.sql en Supabase.' : error.message);
 }
 // Manda ya el parte de un día por el bot de Teams (supabase/teams-enviar-ahora.sql). El resultado llega unos
 // segundos después: se ve con estadoParteTeams.

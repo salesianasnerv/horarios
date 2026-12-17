@@ -165,7 +165,7 @@ function vSust() {
       <button class="btn" id="s-extra" title="Alguien de otra etapa (no está en el listado) o un evento, como la semana de evaluación">${svg('mas')} Otra etapa o evento</button>
       <button class="btn" id="s-auto" ${pendientes ? '' : 'disabled'}>${svg('rayo')} Autoasignar</button>
       <button class="btn" data-imprimir data-titulo="Parte de sustituciones" data-sub="${esc(fechaLarga(fecha))}">${svg('imprimir')} Imprimir parte</button>
-      <button class="btn" id="s-teams" title="Parte en el canal de Teams: se manda solo a las 7:30, o cuando pulses «Enviar ahora»">${svg('enviar')} Teams</button>
+      <button class="btn" id="s-teams" title="Parte en el canal de Teams: se manda solo cada mañana, o cuando pulses «Enviar ahora»">${svg('enviar')} Teams</button>
     </div>
     <h2>${esc(fechaLarga(fecha))} <span id="s-teams-estado" style="font-size:.8rem;font-weight:500"></span></h2>
     ${!dia ? '<p class="vacio">Fin de semana.</p>' : `
@@ -249,12 +249,15 @@ async function elegirVigilante(n, fecha) {
   return { docente_id: r.form.querySelector('[name=quien]').value, aula: r.form.querySelector('[name=aula]').value.trim() };
 }
 
-/* ---------- Parte de sustituciones en Teams, a las 7:30 (o «Enviar ahora») ---------- */
+/* ---------- Parte de sustituciones en Teams, cada mañana (7:30 o la hora elegida) o con «Enviar ahora» ---------- */
 // Cada vez que se guarda una ausencia o una sustitución, se prepara (en segundo plano) la imagen del parte de los días
-// afectados. La base de datos la manda al canal ese mismo día a las 7:30. Además, jefatura puede mandarla en cualquier
+// afectados. La base de datos la manda al canal ese mismo día a la hora elegida (7:30 por defecto). Además, jefatura puede mandarla en cualquier
 // momento con «Enviar ahora» (ventana «Teams»): la manda el mismo bot, a través de la base de datos.
 const DIAS_TEAMS = 21;               // como mucho, se preparan las tres semanas siguientes
 let teamsActivo = false;
+let horaTeams = '07:30';             // hora del envío automático (HH:MM), se lee de la base de datos
+const horaBonita = () => horaTeams.replace(/^0/, '');
+const masMinutos = (hhmm, m) => { const [h, mi] = hhmm.split(':').map(Number), t = h * 60 + mi + m; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
 const porPreparar = new Set();
 const enviando = new Set();          // días que se acaban de mandar con «Enviar ahora» y aún no tienen respuesta
 let esperaPartes = null, preparando = null;
@@ -304,6 +307,7 @@ async function prepararParte(fecha, { actualizacion = '' } = {}) {
 // Al entrar: si hoy o el próximo día lectivo tienen sustituciones y aún no tienen parte, se prepara.
 async function arrancarTeams() {
   try { teamsActivo = await D.teamsConfigurado(); } catch { teamsActivo = false; }
+  if (teamsActivo) horaTeams = await D.horaTeams().catch(() => '07:30');
   if (!teamsActivo || !db.curso) return;
   let sig = sumarDias(hoyISO(), 1); while (!diaSemana(sig)) sig = sumarDias(sig, 1);
   for (const f of [hoyISO(), sig]) {
@@ -353,18 +357,18 @@ async function estadoTeams(fecha) {
     if (r && !(r.codigo >= 200 && r.codigo < 300)) return { p, chip: 'rojo', etiqueta: 'Teams: error', texto: `Se intentó mandar ${cuando}, pero falló: ${r.error || 'Teams ha respondido ' + r.codigo}. Puedes volver a probar con «Enviar ahora».` };
     const cambio = new Date(p.actualizado) > new Date(p.enviado);
     if (cambio && fecha >= hoyISO()) {
-      // Mandado por adelantado: a las 7:30 de ese día sale solo la versión nueva
-      const limite = new Date(`${fecha}T07:25`);
+      // Mandado por adelantado: a la hora del envío de ese día sale sola la versión nueva
+      const limite = new Date(`${fecha}T${masMinutos(horaTeams, -5)}`);
       const antes730 = new Date(p.enviado) < limite && new Date() < limite;
       return { p, cambio, chip: 'naranja', etiqueta: 'Teams: cambios sin enviar', texto: `Mandado al canal ${cuando}, pero luego ha cambiado.` +
-        (antes730 ? ` La versión nueva se mandará el ${dia} a las 7:30, o ahora con «Enviar ahora».` : ' Pulsa «Enviar ahora» para mandar la versión nueva.') };
+        (antes730 ? ` La versión nueva se mandará el ${dia} a las ${horaBonita()}, o ahora con «Enviar ahora».` : ' Pulsa «Enviar ahora» para mandar la versión nueva.') };
     }
     return { p, chip: 'verde', etiqueta: 'Teams: enviado', texto: `Mandado al canal ${cuando}.` + (cambio ? ' Los cambios posteriores no se mandaron (se ven en la web).' : '') };
   }
   if (fecha < hoyISO()) return { p, chip: 'naranja', etiqueta: 'Teams: no enviado', texto: 'Este parte no se mandó a Teams.' };
-  if (fecha === hoyISO() && new Date().toTimeString().slice(0, 5) > '07:45')
-    return { p, chip: 'naranja', etiqueta: 'Teams: no enviado', texto: 'Este parte se preparó después de las 7:30 y aún no se ha mandado. Pulsa «Enviar ahora» para mandarlo.' };
-  return { p, chip: 'azul', etiqueta: 'Teams: 7:30', texto: `Se mandará al canal el ${dia} a las 7:30. Si cambias algo antes, se manda la versión nueva.` };
+  if (fecha === hoyISO() && new Date().toTimeString().slice(0, 5) > masMinutos(horaTeams, 15))
+    return { p, chip: 'naranja', etiqueta: 'Teams: no enviado', texto: `Este parte se preparó después de las ${horaBonita()} y aún no se ha mandado. Pulsa «Enviar ahora» para mandarlo.` };
+  return { p, chip: 'azul', etiqueta: `Teams: ${horaBonita()}`, texto: `Se mandará al canal el ${dia} a las ${horaBonita()}. Si cambias algo antes, se manda la versión nueva.` };
 }
 async function pintarEstadoTeams(fecha) {
   const sitio = $('#s-teams-estado');
@@ -383,9 +387,9 @@ async function verTeams(fecha) {
     titulo: 'Parte en Teams',
     contenido: `<p style="margin:0 0 10px">${esc(e.texto)}</p>
       ${e.p?.imagen_url ? `<div style="max-height:50vh;overflow:auto;border:1px solid var(--borde);border-radius:10px;background:#fff"><img src="${esc(e.p.imagen_url)}" alt="Parte de sustituciones" style="display:block;width:100%;height:auto"></div>` : ''}
-      <p class="small muted" style="margin:10px 0 0">El parte se prepara solo al guardar ausencias y sustituciones, y se manda cada día lectivo a las 7:30 si ese día hay sustituciones. Si hay cambios durante la mañana (o quieres mandar antes el de otro día), pulsa «Enviar ahora».</p>
+      <p class="small muted" style="margin:10px 0 0">El parte se prepara solo al guardar ausencias y sustituciones, y se manda cada día lectivo a las <b>${horaBonita()}</b> si ese día hay sustituciones. Si hay cambios durante la mañana (o quieres mandar antes el de otro día), pulsa «Enviar ahora».</p>
       ${D.esDemo() ? '<p class="aviso" style="margin:10px 0 0">Modo demostración: no se manda nada a Teams.</p>' : ''}`,
-    botones: [{ id: 'canal', texto: 'Cambiar canal' },
+    botones: [{ id: 'canal', texto: 'Cambiar canal' }, { id: 'hora', texto: `Hora: ${horaBonita()}` },
       ...(fecha >= hoyISO() && diaSemana(fecha) ? [{ id: 'rehacer', texto: 'Rehacer imagen' }] : []),
       ...(fecha >= hoyISO() && diaSemana(fecha) && necesidades(db, fecha).length && !enviando.has(fecha) ? [{ id: 'enviar', texto: 'Enviar ahora', pri: true }] : [])],
     cancelar: 'Cerrar'
@@ -393,9 +397,31 @@ async function verTeams(fecha) {
   if (r?.boton === 'canal') { if (await canalTeams()) verTeams(fecha); }
   if (r?.boton === 'rehacer') { porPreparar.add(fecha); pintarEstadoTeams(fecha); await prepararPartes(); toast('Parte preparado'); }
   if (r?.boton === 'enviar') enviarAhora(fecha);
+  if (r?.boton === 'hora') { await cambiarHoraTeams(); verTeams(fecha); }
 }
 
-// «Enviar ahora»: rehace el parte con lo último y lo manda por el bot (el mismo de las 7:30).
+// Hora del envío automático de cada día (7:30 por defecto).
+async function cambiarHoraTeams() {
+  const r = await modal({
+    titulo: 'Hora del envío automático',
+    contenido: `<p class="sub" style="margin:0 0 10px">Cada día lectivo, el bot manda a esta hora el parte del día al canal de Teams. Entre las 6:00 y las 14:00, de 5 en 5 minutos.</p>
+      <label class="campo">Hora<input type="time" name="hora" value="${horaTeams}" min="06:00" max="14:00" step="300" required></label>`,
+    botones: [{ id: 'defecto', texto: 'Volver a 7:30' }, { id: 'ok', texto: 'Guardar', pri: true }],
+    validar: (b, d) => {
+      if (b !== 'ok') return null;
+      const h = d.querySelector('[name=hora]').value;
+      if (!/^\d{2}:\d{2}$/.test(h) || h < '06:00' || h > '14:00') return 'Elige una hora entre las 6:00 y las 14:00.';
+      if (!/[05]$/.test(h)) return 'La hora tiene que ir de 5 en 5 minutos (7:30, 7:35…).';
+      return null;
+    }
+  });
+  if (!r) return;
+  const h = r.boton === 'defecto' ? '07:30' : r.form.querySelector('[name=hora]').value;
+  const ok = await seguro(async () => { await D.guardarHoraTeams(h); return true; }, `El parte se mandará cada día a las ${h.replace(/^0/, '')}`);
+  if (ok) { horaTeams = h; pintarEstadoTeams(st.fecha); }
+}
+
+// «Enviar ahora»: rehace el parte con lo último y lo manda por el bot (el mismo del envío automático).
 async function enviarAhora(fecha) {
   const dia = fechaLarga(fecha).replace(/^./, c => c.toLowerCase());
   const antes = await D.estadoParteTeams(fecha, cid()).catch(() => null);
