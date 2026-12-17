@@ -18,7 +18,8 @@ export const ICON = {
   subir: '<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   lapiz: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
-  enviar: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>'
+  enviar: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>',
+  ojo: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'
 };
 export const svg = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -362,6 +363,28 @@ export function imprimirBloque(origen, { titulo, subtitulo = '', curso = '' }) {
 /* ---------- Imagen del parte (para mandarla a Teams) ---------- */
 // Misma plantilla corporativa que al imprimir, pero como imagen PNG: siempre en colores claros y al ancho de la tabla.
 const HTML_A_IMAGEN = 'https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/+esm';
+// La letra Fira Sans se mete dentro de la imagen. Si no, la imagen sale con otra letra más ancha, el texto ocupa
+// más líneas de las previstas y se monta (título sobre la fecha, materia sobre el grupo).
+const FUENTES = 'https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700&display=swap';
+let cssFuentes = null;
+function fuentesParaImagen() {
+  if (!cssFuentes) cssFuentes = (async () => {
+    const css = await (await fetch(FUENTES)).text();
+    // Solo los alfabetos latinos (español): cada bloque va precedido de un comentario /* latin */, /* latin-ext */…
+    const bloques = css.split(/(?=\/\*\s*[\w-]+\s*\*\/)/).filter(b => /^\/\*\s*latin(-ext)?\s*\*\//.test(b));
+    const aDatos = async url => {
+      const blob = await (await fetch(url)).blob();
+      return await new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = mal; r.readAsDataURL(blob); });
+    };
+    const partes = await Promise.all(bloques.map(async b => {
+      const m = b.match(/url\((['"]?)(https:[^)'"]+)\1\)/);
+      return m ? b.replace(m[0], `url(${await aDatos(m[2])})`) : b;
+    }));
+    return partes.join('\n');
+  })().catch(e => { cssFuentes = null; console.warn('No se ha podido cargar la letra para la imagen', e); return ''; });
+  return cssFuentes;
+}
+
 export async function imagenParte(html, { titulo, subtitulo = '', curso = '' }) {
   const { toBlob } = await import(HTML_A_IMAGEN);
   const hoy = new Date().toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -381,6 +404,7 @@ export async function imagenParte(html, { titulo, subtitulo = '', curso = '' }) 
     const logo = cont.querySelector('img');
     if (!logo.complete) await new Promise(ok => { logo.onload = logo.onerror = ok; });
     await document.fonts?.ready;
-    return await toBlob(cont, { pixelRatio: 2, backgroundColor: '#ffffff' });
+    const fontEmbedCSS = await fuentesParaImagen();
+    return await toBlob(cont, { pixelRatio: 2, backgroundColor: '#ffffff', ...(fontEmbedCSS ? { fontEmbedCSS } : {}) });
   } finally { fuera.remove(); }
 }

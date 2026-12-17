@@ -72,6 +72,11 @@ nav.menu > button.activa, .menu-g > button.activa { color: var(--azul); border-b
   cursor: pointer; font: inherit; color: var(--texto); }
 .desplegable button:hover, .desplegable button.activo { background: rgba(0, 154, 187, .12); color: var(--azul); }
 .desplegable svg { width: 19px; height: 19px; color: var(--c, var(--azul)); flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Menú del botón «Teams» en Sustituciones del día */
+.menu-teams { position: relative; display: inline-flex; }
+.menu-teams .desplegable { left: auto; right: 0; top: calc(100% + 4px); min-width: 230px; }
+.menu-teams.abierto .desplegable { display: block; }
+.desplegable button:disabled { opacity: .45; cursor: not-allowed; background: none; color: var(--texto); }
 .migas { color: var(--suave); font-size: 13px; margin: 0 0 10px; }
 .migas b { color: var(--azul); }
 

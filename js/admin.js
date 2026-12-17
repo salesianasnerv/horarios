@@ -165,8 +165,13 @@ function vSust() {
       <button class="btn" id="s-extra" title="Alguien de otra etapa (no está en el listado) o un evento, como la semana de evaluación">${svg('mas')} Otra etapa o evento</button>
       <button class="btn" id="s-auto" ${pendientes ? '' : 'disabled'}>${svg('rayo')} Autoasignar</button>
       <button class="btn" data-imprimir data-titulo="Parte de sustituciones" data-sub="${esc(fechaLarga(fecha))}">${svg('imprimir')} Imprimir parte</button>
-      <button class="btn" id="s-enviar" title="Manda ya el parte de este día al canal de Teams" ${dia && fecha >= hoyISO() && nec.length ? '' : 'disabled'}>${svg('enviar')} Enviar ahora</button>
-      <button class="btn" id="s-teams" title="Parte en el canal de Teams: se manda solo cada mañana, o cuando pulses «Enviar ahora»">${svg('enviar')} Teams</button>
+      <span class="menu-teams" id="s-menu-teams">
+        <button class="btn" id="s-teams" aria-haspopup="menu" aria-expanded="false" title="Parte en el canal de Teams: se manda solo cada mañana, o cuando pulses «Enviar ahora»">${svg('enviar')} Teams</button>
+        <div class="desplegable" role="menu">
+          <button id="s-enviar" role="menuitem" ${dia && fecha >= hoyISO() && nec.length ? '' : 'disabled title="Este día no hay sustituciones que mandar"'}>${svg('enviar')} Enviar ahora</button>
+          <button id="s-ver-teams" role="menuitem">${svg('ojo')} Ver parte, hora y canal</button>
+        </div>
+      </span>
     </div>
     <h2>${esc(fechaLarga(fecha))} <span id="s-teams-estado" style="font-size:.8rem;font-weight:500"></span></h2>
     ${!dia ? '<p class="vacio">Fin de semana.</p>' : `
@@ -188,8 +193,17 @@ function vSust() {
   $('#s-hoy').onclick = () => ir(hoyISO());
   $('#s-nueva').onclick = () => editarAusencia(null, { desde: fecha, hasta: fecha });
   $('#s-extra').onclick = () => editarExtra(null, { desde: fecha });
-  $('#s-teams').onclick = () => verTeams(fecha);
+  // Menú «Teams»: Enviar ahora / Ver parte, hora y canal
+  const menuT = $('#s-menu-teams');
+  const cerrarMenuT = () => { menuT.classList.remove('abierto'); $('#s-teams').setAttribute('aria-expanded', 'false'); document.removeEventListener('click', fueraMenuT); };
+  const fueraMenuT = e => { if (!menuT.contains(e.target)) cerrarMenuT(); };
+  $('#s-teams').onclick = () => {
+    if (menuT.classList.toggle('abierto')) { $('#s-teams').setAttribute('aria-expanded', 'true'); setTimeout(() => document.addEventListener('click', fueraMenuT)); }
+    else cerrarMenuT();
+  };
+  $('#s-ver-teams').onclick = () => { cerrarMenuT(); verTeams(fecha); };
   $('#s-enviar').onclick = async () => {
+    cerrarMenuT();
     if (!teamsActivo) { if (await canalTeams()) enviarAhora(fecha); return; }
     if (enviando.has(fecha)) return toast('Ya se está mandando este parte.');
     enviarAhora(fecha);
